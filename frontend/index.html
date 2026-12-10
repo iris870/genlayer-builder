@@ -17,9 +17,9 @@
   .panel { background:var(--panel); border:1px solid var(--border); border-radius:10px;
            padding:20px; margin-bottom:20px; }
   .panel h2 { margin:0 0 12px; font-size:15px; color:var(--dim); text-transform:uppercase; letter-spacing:.5px; }
-  .kv { display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--border); font-size:14px; }
+  .kv { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--border); font-size:14px; }
   .kv:last-child { border-bottom:none; }
-  .kv b { font-weight:600; }
+  .kv b { font-weight:600; text-align:right; }
   .badge { display:inline-block; padding:2px 10px; border-radius:99px; font-size:12px; font-weight:600; }
   .badge.created  { background:rgba(79,140,255,.15); color:var(--accent); }
   .badge.claimed  { background:rgba(251,191,36,.15); color:var(--warn); }
@@ -27,32 +27,25 @@
   .badge.resolved { background:rgba(52,211,153,.15); color:var(--ok); }
   .badge.accepted { background:rgba(52,211,153,.15); color:var(--ok); }
   .badge.rejected { background:rgba(248,113,113,.15); color:var(--bad); }
-  button { background:var(--accent); color:#fff; border:none; border-radius:8px;
-           padding:9px 16px; font-size:14px; cursor:pointer; margin-right:8px; margin-top:8px; }
-  button:hover { opacity:.9; }
-  button.ghost { background:transparent; border:1px solid var(--border); color:var(--fg); }
-  button:disabled { opacity:.4; cursor:not-allowed; }
-  input, textarea { width:100%; background:#0d0f14; border:1px solid var(--border); border-radius:8px;
-           color:var(--fg); padding:10px; font-size:14px; margin-top:8px; font-family:inherit; }
-  textarea { min-height:80px; resize:vertical; }
-  label { font-size:13px; color:var(--dim); }
-  #log { background:#0d0f14; border:1px solid var(--border); border-radius:8px; padding:12px;
-         font-family:ui-monospace,monospace; font-size:12px; min-height:40px; white-space:pre-wrap; }
   .addr { font-family:ui-monospace,monospace; font-size:12px; color:var(--accent); word-break:break-all; }
-  .stateflow { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dim); margin:8px 0; }
+  .stateflow { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dim); margin:8px 0 16px; flex-wrap:wrap; }
   .stateflow .step { padding:4px 10px; border-radius:6px; border:1px solid var(--border); }
   .stateflow .step.on { border-color:var(--accent); color:var(--accent); font-weight:600; }
   .arrow { color:var(--dim); }
+  a { color:var(--accent); }
+  .note { font-size:12px; color:var(--dim); margin-top:10px; }
+  .explain { font-size:14px; color:var(--dim); }
+  .explain code { color:var(--fg); background:#0d0f14; padding:1px 5px; border-radius:4px; }
 </style>
 </head>
 <body>
 <header>
   <h1>BountyEscrow <span>· 共识裁决的悬赏托管</span></h1>
-  <div class="sub">A GenLayer dApp — acceptance decided by validator consensus, not an if/else.</div>
+  <div class="sub">A GenLayer dApp — bounty acceptance decided by validator consensus, not an if/else.</div>
 </header>
 <main>
   <div class="panel">
-    <h2>合约状态机</h2>
+    <h2>Live contract state</h2>
     <div class="stateflow" id="flow">
       <span class="step" id="s-created">created</span><span class="arrow">→</span>
       <span class="step" id="s-claimed">claimed</span><span class="arrow">→</span>
@@ -61,85 +54,57 @@
     </div>
     <div class="kv"><span>合约地址</span><span class="addr" id="address">—</span></div>
     <div class="kv"><span>当前状态</span><b id="state">—</b></div>
-    <div class="kv"><span>任务描述</span><b id="task" style="text-align:right;max-width:60%">—</b></div>
+    <div class="kv"><span>任务描述</span><b id="task">—</b></div>
     <div class="kv"><span>共识裁决</span><span id="verdict">—</span></div>
-    <button onclick="refresh()">刷新状态</button>
+    <div class="note">实时读取自 Studio Next（链 61997），<a id="explorer" href="#" target="_blank">在区块浏览器查看</a>。</div>
   </div>
 
   <div class="panel">
-    <h2>部署新悬赏</h2>
-    <label>任务描述（自然语言，deliverable）</label>
-    <input id="deploy-task" value="Summarize the GenLayer whitepaper in under 200 words">
-    <label>赏金（ledger 最小单位）</label>
-    <input id="deploy-bounty" type="number" value="100">
-    <button onclick="deploy()">部署合约</button>
-  </div>
-
-  <div class="panel">
-    <h2>Worker 操作</h2>
-    <button onclick="claim()">1 · claim 认领</button>
-    <button onclick="submitWork()">2 · submit_work 提交</button>
-    <button onclick="resolve()">3 · resolve 触发共识裁决</button>
-    <div style="margin-top:12px">
-      <label>提交的工作描述</label>
-      <textarea id="work">I read the GenLayer whitepaper and produced a 180-word summary covering the AI consensus layer, intelligent contracts, and validator economics.</textarea>
+    <h2>How it works</h2>
+    <div class="explain">
+      <p>A poster funds a bounty and describes the deliverable in <b>natural language</b>.
+      A worker claims it and submits a description of their work. A panel of validators
+      (<code>gl.eq_principle.strict_eq</code>) independently judges whether the submission
+      satisfies the requirement — and only their <b>agreed verdict</b> settles the bounty.</p>
+      <p>Roles are enforced on-chain: only the claimant may submit work, and the poster
+      cannot claim their own bounty.</p>
+      <p>Source: <a href="https://github.com/iris870/genlayer-builder" target="_blank">github.com/iris870/genlayer-builder</a></p>
     </div>
-  </div>
-
-  <div class="panel">
-    <h2>日志</h2>
-    <div id="log">—</div>
   </div>
 </main>
 
-<script>
-const API = 'http://127.0.0.1:8000';
-let addr = '';
+<script type="module">
+import { createClient } from "https://esm.sh/genlayer-js@2.2.0";
+import { studioDevnet } from "https://esm.sh/genlayer-js@2.2.0/chains";
 
-function log(msg) { document.getElementById('log').textContent = msg + '\n'; }
+const CONTRACT = "0x27f752ecc4a952004b87Dc6aFBb1306605c11Cf1";
+const client = createClient({ chain: studioDevnet });
+
+function badge(state) {
+  return '<span class="badge '+state+'">'+state+'</span>';
+}
 
 async function refresh() {
   try {
-    const r = await fetch(API + '/api/state');
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.detail || r.status);
-    addr = d.address;
-    document.getElementById('address').textContent = d.address;
-    document.getElementById('state').innerHTML = '<span class="badge '+d.state+'">'+d.state+'</span>';
-    document.getElementById('task').textContent = d.task;
-    const v = d.verdict || {};
-    document.getElementById('verdict').innerHTML = v.verdict
-      ? '<span class="badge '+v.verdict+'">'+v.verdict+'</span>'
-      : '—';
-    // 状态机高亮
-    ['created','claimed','submitted','resolved'].forEach(s => {
-      document.getElementById('s-'+s).classList.toggle('on', d.state === s);
+    const [state, verdict, task] = await Promise.all([
+      client.readContract({ address: CONTRACT, functionName: "get_state", args: [] }),
+      client.readContract({ address: CONTRACT, functionName: "get_verdict", args: [] }),
+      client.readContract({ address: CONTRACT, functionName: "get_task", args: [] }),
+    ]);
+    document.getElementById("address").textContent = CONTRACT;
+    document.getElementById("state").innerHTML = badge(state);
+    document.getElementById("task").textContent = task;
+    const v = verdict && verdict.verdict ? badge(verdict.verdict) : "—";
+    document.getElementById("verdict").innerHTML = v;
+    ["created","claimed","submitted","resolved"].forEach(s => {
+      document.getElementById("s-"+s).classList.toggle("on", state === s);
     });
-  } catch(e) { log('刷新失败: ' + e.message); }
+    document.getElementById("explorer").href =
+      "https://explorer-studio-dev.genlayer.com/address/" + CONTRACT;
+  } catch (e) {
+    document.getElementById("state").textContent = "读取失败: " + e.message;
+  }
 }
-
-async function post(path, body) {
-  try {
-    const r = await fetch(API + path, {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify(body || {})
-    });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.detail || r.status);
-    log('成功: ' + JSON.stringify(d));
-    await refresh();
-  } catch(e) { log('失败: ' + e.message); }
-}
-
-function deploy() {
-  const task = document.getElementById('deploy-task').value;
-  const bounty = parseInt(document.getElementById('deploy-bounty').value) || 100;
-  log('部署中（含共识 finalize，约 1-2 分钟）…');
-  post('/api/deploy', { task, bounty });
-}
-function claim()    { post('/api/claim',    { address: addr }); }
-function submitWork(){ const work = document.getElementById('work').value; post('/api/submit', { work }); }
-function resolve()  { post('/api/resolve',  { address: addr }); }
 
 refresh();
 </script>

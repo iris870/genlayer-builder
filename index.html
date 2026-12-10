@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BountyEscrow — 共识裁决的悬赏托管</title>
+<style>
+  :root { --bg:#0f1117; --panel:#171a23; --border:#2a2f3d; --fg:#e6e9f0; --dim:#8b93a7;
+          --accent:#4f8cff; --ok:#34d399; --bad:#f87171; --warn:#fbbf24; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+         background:var(--bg); color:var(--fg); line-height:1.6; }
+  header { padding:24px 32px; border-bottom:1px solid var(--border); }
+  h1 { margin:0; font-size:22px; } h1 span { color:var(--accent); }
+  .sub { color:var(--dim); font-size:13px; margin-top:4px; }
+  main { max-width:860px; margin:0 auto; padding:24px 32px; }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:10px;
+           padding:20px; margin-bottom:20px; }
+  .panel h2 { margin:0 0 12px; font-size:15px; color:var(--dim); text-transform:uppercase; letter-spacing:.5px; }
+  .kv { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--border); font-size:14px; }
+  .kv:last-child { border-bottom:none; }
+  .kv b { font-weight:600; text-align:right; }
+  .badge { display:inline-block; padding:2px 10px; border-radius:99px; font-size:12px; font-weight:600; }
+  .badge.created  { background:rgba(79,140,255,.15); color:var(--accent); }
+  .badge.claimed  { background:rgba(251,191,36,.15); color:var(--warn); }
+  .badge.submitted{ background:rgba(251,191,36,.15); color:var(--warn); }
+  .badge.resolved { background:rgba(52,211,153,.15); color:var(--ok); }
+  .badge.accepted { background:rgba(52,211,153,.15); color:var(--ok); }
+  .badge.rejected { background:rgba(248,113,113,.15); color:var(--bad); }
+  .addr { font-family:ui-monospace,monospace; font-size:12px; color:var(--accent); word-break:break-all; }
+  .stateflow { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dim); margin:8px 0 16px; flex-wrap:wrap; }
+  .stateflow .step { padding:4px 10px; border-radius:6px; border:1px solid var(--border); }
+  .stateflow .step.on { border-color:var(--accent); color:var(--accent); font-weight:600; }
+  .arrow { color:var(--dim); }
+  a { color:var(--accent); }
+  .note { font-size:12px; color:var(--dim); margin-top:10px; }
+  .explain { font-size:14px; color:var(--dim); }
+  .explain code { color:var(--fg); background:#0d0f14; padding:1px 5px; border-radius:4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>BountyEscrow <span>· 共识裁决的悬赏托管</span></h1>
+  <div class="sub">A GenLayer dApp — bounty acceptance decided by validator consensus, not an if/else.</div>
+</header>
+<main>
+  <div class="panel">
+    <h2>Live contract state</h2>
+    <div class="stateflow" id="flow">
+      <span class="step" id="s-created">created</span><span class="arrow">→</span>
+      <span class="step" id="s-claimed">claimed</span><span class="arrow">→</span>
+      <span class="step" id="s-submitted">submitted</span><span class="arrow">→</span>
+      <span class="step" id="s-resolved">resolved</span>
+    </div>
+    <div class="kv"><span>合约地址</span><span class="addr" id="address">—</span></div>
+    <div class="kv"><span>当前状态</span><b id="state">—</b></div>
+    <div class="kv"><span>任务描述</span><b id="task">—</b></div>
+    <div class="kv"><span>共识裁决</span><span id="verdict">—</span></div>
+    <div class="note">实时读取自 Studio Next（链 61997），<a id="explorer" href="#" target="_blank">在区块浏览器查看</a>。</div>
+  </div>
+
+  <div class="panel">
+    <h2>How it works</h2>
+    <div class="explain">
+      <p>A poster funds a bounty and describes the deliverable in <b>natural language</b>.
+      A worker claims it and submits a description of their work. A panel of validators
+      (<code>gl.eq_principle.strict_eq</code>) independently judges whether the submission
+      satisfies the requirement — and only their <b>agreed verdict</b> settles the bounty.</p>
+      <p>Roles are enforced on-chain: only the claimant may submit work, and the poster
+      cannot claim their own bounty.</p>
+      <p>Source: <a href="https://github.com/iris870/genlayer-builder" target="_blank">github.com/iris870/genlayer-builder</a></p>
+    </div>
+  </div>
+</main>
+
+<script type="module">
+import { createClient } from "https://esm.sh/genlayer-js@2.2.0";
+import { studioDevnet } from "https://esm.sh/genlayer-js@2.2.0/chains";
+
+const CONTRACT = "0x27f752ecc4a952004b87Dc6aFBb1306605c11Cf1";
+const client = createClient({ chain: studioDevnet });
+
+function badge(state) {
+  return '<span class="badge '+state+'">'+state+'</span>';
+}
+
+async function refresh() {
+  try {
+    const [state, verdict, task] = await Promise.all([
+      client.readContract({ address: CONTRACT, functionName: "get_state", args: [] }),
+      client.readContract({ address: CONTRACT, functionName: "get_verdict", args: [] }),
+      client.readContract({ address: CONTRACT, functionName: "get_task", args: [] }),
+    ]);
+    document.getElementById("address").textContent = CONTRACT;
+    document.getElementById("state").innerHTML = badge(state);
+    document.getElementById("task").textContent = task;
+    const v = verdict && verdict.verdict ? badge(verdict.verdict) : "—";
+    document.getElementById("verdict").innerHTML = v;
+    ["created","claimed","submitted","resolved"].forEach(s => {
+      document.getElementById("s-"+s).classList.toggle("on", state === s);
+    });
+    document.getElementById("explorer").href =
+      "https://explorer-studio-dev.genlayer.com/address/" + CONTRACT;
+  } catch (e) {
+    document.getElementById("state").textContent = "读取失败: " + e.message;
+  }
+}
+
+refresh();
+</script>
+</body>
+</html>
