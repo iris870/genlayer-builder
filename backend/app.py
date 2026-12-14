@@ -1,40 +1,49 @@
 #!/usr/bin/env python3
-"""BountyEscrow — GenLayer 悬赏托管应用后端（FastAPI + genlayer-py）。
+"""BountyEscrow — consensus-judged bounty verdict ledger (FastAPI backend).
 
-A complete GenLayer dApp backend: deploys a BountyEscrow intelligent contract,
-reads its state machine, and drives the write path (claim / submit_work /
-resolve) through GenLayer consensus on Studio Next (chain 61997).
+A complete GenLayer dApp backend for the BountyEscrow intelligent contract.
+It reads the contract's text-verdict ledger state and drives the write path
+(claim / submit_work / resolve) plus deploys new instances — all on Studio
+Next (chain 61997) through the official genlayer-py SDK.
 
-Run:
-    python3 backend/app.py            # listens on http://127.0.0.1:8000
-    # frontend: open frontend/index.html
+Honest scope (see README):
+- The bounty amount is METADATA only — this contract never holds, transfers,
+  or pays any funds, and no tokens are deposited or released by it.
+- poster / worker are local accounts read from a JSON file; the worker's
+  submission is a text description and the actual external work is NOT
+  verified.
 
-Wallets come from a local config file (poster + worker accounts), matching the
-IrisQuant credential layout. Read-only state calls need no wallet.
+Run from the repo root:
+    python3 backend/app.py            # http://127.0.0.1:8000
+
+Environment variables (all optional, repo-relative defaults):
+    GENLAYER_ACCOUNTS   path to a JSON file {"poster": "0x..", "worker": "0x.."}
+                        (default: ./accounts.json — see config.example.json)
+    GENLAYER_CONTRACT   path to the contract source to deploy
+                        (default: ./bounty_escrow.py)
 """
 
 import json
-import sys
-import time
-
-# Inject the bundled GenLayer SDK into the interpreter path.
-sys.path.insert(0, "/root/.hermes/cache/scratch/gl-venv/lib/python3.14/site-packages")
+import os
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from genlayer_py import create_client, create_account
-from genlayer_py import chains
 
-# ---- config ----
-CONFIG_PATH = "/root/workspace/config.json"
-CODE_PATH = "/root/.hermes/cache/scratch/genlayer-builder-repo/bounty_escrow.py"
+from genlayer_py import create_account, create_client, chains
+
+# ---- repo-relative paths (single source of truth) ----
+REPO_ROOT = Path(__file__).resolve().parent.parent
+ACCOUNTS_PATH = Path(os.environ.get("GENLAYER_ACCOUNTS", str(REPO_ROOT / "accounts.json")))
+CODE_PATH = Path(os.environ.get("GENLAYER_CONTRACT", str(REPO_ROOT / "bounty_escrow.py")))
+
 NETWORK = chains.studio_devnet  # Studio Next, chain 61997
 
-# Default contract already deployed (see README "Deployments").
-DEFAULT_CONTRACT = "0x27f752ecc4a952004b87Dc6aFBb1306605c11Cf1"
+# Reference contract already deployed (see README "Deployments").
+DEFAULT_CONTRACT = "0xC7b33B5A41Bf6a3AB90bB00c4D7A8914324b14b0"
 
-app = FastAPI(title="BountyEscrow backend", version="1.0.0")
+app = FastAPI(title="BountyEscrow backend", version="2.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -43,19 +52,33 @@ app.add_middleware(
 )
 
 
+# ---- accounts ----
 def _accounts():
-    cfg = json.load(open(CONFIG_PATH))
-    return (
-        create_account(cfg["accounts"][0]["private_key"]),  # poster
-        create_account(cfg["accounts"][1]["private_key"]),  # worker
-    )
+    if not ACCOUNTS_PATH.exists():
+        raise HTTPException(
+            500,
+            f"accounts file not found: {ACCOUNTS_PATH}. Copy config.example.json "
+            "to accounts.json and fill in a poster and worker private key "
+            "(see README 'Local accounts').",
+        )
+    cfg = json.loads(ACCOUNTS_PATH.read_text())
+    try:
+        poster = create_account(cfg["poster"])
+        worker = create_account(cfg["worker"])
+    except KeyError as e:
+        raise HTTPException(
+            500,
+            f"accounts file {ACCOUNTS_PATH} must contain 'poster' and 'worker' "
+            f"private keys (missing {e}). See config.example.json.",
+        )
+    return poster, worker
 
 
 def _client(account):
     return create_client(chain=NETWORK, account=account)
 
 
-def _fees(client):
+def _deploy_fees(client):
     est = client.estimate_transaction_fees()
     return {
         "distribution": est["distribution"],
@@ -63,92 +86,104 @@ def _fees(client):
     }
 
 
-# in-memory pointer to the active contract (updated by /deploy)
+def _write_fees(client, addr, fn, args, account):
+    est = client.estimate_transaction_fees_for_write(
+        address=addr, function_name=fn, account=account, args=args
+    )
+    return {
+        "distribution": est["distribution"],
+        "feeValue": est.get("feeValue") or est.get("fee_value") or 0,
+    }
+
+
+# in-memory pointer to the active contract (the ONE valid contract every
+# endpoint reads and writes; updated by /api/deploy).
 ACTIVE = {"address": DEFAULT_CONTRACT}
 
 
 # ---- models ----
 class DeployBody(BaseModel):
     task: str
-    bounty: int = 100
+    bounty: int = 100  # metadata only — never held or paid
 
 
 class SubmitBody(BaseModel):
     work: str
 
 
-class AddressBody(BaseModel):
-    address: str
-
-
-# ---- read ----
+# ---- read (the active contract) ----
 @app.get("/api/state")
 def state():
     poster, _ = _accounts()
     client = _client(poster)
     addr = ACTIVE["address"]
     try:
-        s = client.read_contract(address=addr, function_name="get_state", args=[])
-        v = client.read_contract(address=addr, function_name="get_verdict", args=[])
-        t = client.read_contract(address=addr, function_name="get_task", args=[])
+        d = client.read_contract(address=addr, function_name="get_details", args=[])
     except Exception as e:
         raise HTTPException(500, f"read failed: {e}")
-    return {"address": addr, "state": s, "verdict": v, "task": t}
+    d["address"] = addr
+    return d
 
 
-# ---- write ----
+# ---- write (all on the same active contract) ----
 @app.post("/api/deploy")
 def deploy(body: DeployBody):
     poster, _ = _accounts()
     client = _client(poster)
-    code = open(CODE_PATH).read()
+    if not CODE_PATH.exists():
+        raise HTTPException(500, f"contract source not found: {CODE_PATH}")
+    code = CODE_PATH.read_text()
     tx = client.deploy_contract(
-        code=code, account=poster, args=[body.task, body.bounty], fees=_fees(client)
+        code=code, account=poster, args=[body.task, body.bounty],
+        fees=_deploy_fees(client),
     )
-    # wait for finalization to resolve the contract address
-    client.wait_for_finalization(tx, retries=90, interval=10)
+    client.wait_for_finalization(tx, retries=180, interval=5000)
     t = client.get_transaction(tx)
     addr = t.get("to_address")
+    if not addr:
+        raise HTTPException(500, f"deploy returned no address: {t}")
     ACTIVE["address"] = addr
     return {"tx": str(tx), "address": addr}
 
 
 @app.post("/api/claim")
-def claim(body: AddressBody):
+def claim():
     _, worker = _accounts()
     client = _client(worker)
-    addr = body.address or ACTIVE["address"]
+    addr = ACTIVE["address"]
     tx = client.write_contract(
-        address=addr, function_name="claim", args=[], account=worker, fees=_fees(client)
+        address=addr, function_name="claim", args=[], account=worker,
+        fees=_write_fees(client, addr, "claim", [], worker),
     )
-    client.wait_for_finalization(tx, retries=90, interval=10)
-    return {"tx": str(tx)}
+    client.wait_for_finalization(tx, retries=180, interval=5000)
+    return {"tx": str(tx), "address": addr}
 
 
 @app.post("/api/submit")
-def submit(body: SubmitBody, address: str = ""):
+def submit(body: SubmitBody):
     _, worker = _accounts()
     client = _client(worker)
-    addr = address or ACTIVE["address"]
+    addr = ACTIVE["address"]
     tx = client.write_contract(
         address=addr, function_name="submit_work", args=[body.work],
-        account=worker, fees=_fees(client),
+        account=worker, fees=_write_fees(client, addr, "submit_work", [body.work], worker),
     )
-    client.wait_for_finalization(tx, retries=90, interval=10)
-    return {"tx": str(tx)}
+    client.wait_for_finalization(tx, retries=180, interval=5000)
+    return {"tx": str(tx), "address": addr}
 
 
 @app.post("/api/resolve")
-def resolve(body: AddressBody):
+def resolve():
     _, worker = _accounts()
     client = _client(worker)
-    addr = body.address or ACTIVE["address"]
+    addr = ACTIVE["address"]
     tx = client.write_contract(
-        address=addr, function_name="resolve", args=[], account=worker, fees=_fees(client)
+        address=addr, function_name="resolve", args=[], account=worker,
+        fees=_write_fees(client, addr, "resolve", [], worker),
     )
-    client.wait_for_finalization(tx, retries=120, interval=10)
+    client.wait_for_finalization(tx, retries=240, interval=5000)
     v = client.read_contract(address=addr, function_name="get_verdict", args=[])
-    return {"tx": str(tx), "verdict": v}
+    return {"tx": str(tx), "address": addr, "verdict": v}
 
 
 if __name__ == "__main__":

@@ -1,0 +1,7 @@
+# local credentials (never commit real keys)
+accounts.json
+
+# python
+__pycache__/
+*.pyc
+backend/__pycache__/

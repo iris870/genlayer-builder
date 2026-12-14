@@ -1,30 +1,38 @@
 # v0.4.0
 # { "Depends": "py-genlayer:kzybg95x1gn21dw72m7hyg0maaap04n4nx55j9yt6fkdqxtz6bz0" }
 
-import json
-
 import genlayer as gl
 from genlayer.types import *
 
 
 class BountyEscrow(gl.contract.Contract):
-    """A minimal bounty escrow where acceptance is decided by GenLayer consensus.
+    """Consensus-judged bounty verdict ledger.
 
-    A poster funds a bounty and describes the deliverable in natural language.
-    A worker claims it and submits a description of their work. A panel of
-    validators (gl.eq_principle.strict_eq) independently judges whether the
-    submission satisfies the task, and only their agreed verdict settles the
-    bounty. The contract is a ledger: it tracks the poster, the worker, the
-    bounty amount, the task, the submission, and the consensus verdict, and it
-    exposes the state via read-only views so the outcome is auditable.
+    A poster records a bounty and describes the deliverable in natural
+    language. A worker claims it and submits a text description of their work.
+    A panel of validators (gl.eq_principle.strict_eq) independently judges
+    whether the submission satisfies the requirement, and only their agreed
+    verdict is recorded as the final outcome.
+
+    This contract is a TEXT VERDICT LEDGER, not a fund-holding escrow:
+
+    - ``bounty`` is METADATA only: it records the agreed reward amount, but the
+      contract never holds, transfers, or pays any funds.
+    - No tokens or coins are deposited, held, or released by this contract.
+    - The worker's submission is a free-text description; the actual external
+      work itself is NOT verified — validators judge only the text of the
+      submission against the text of the task.
+    - Accounts are local: ``poster`` and ``worker`` are simply the message
+      senders that call the contract; there is no off-chain identity
+      verification or escrow of funds.
     """
 
-    # ---- state ----
+    # ---- state (the ledger) ----
     task: str                       # natural-language deliverable description
-    poster: Address                 # who funded the bounty
+    poster: Address                 # who recorded the bounty (message sender)
     worker: Address                 # who claimed it (set on claim)
-    bounty: u256                    # bounty amount (ledger, in smallest unit)
-    submission: str                 # worker's description of completed work
+    bounty: u256                    # reward amount — METADATA only, never held/paid
+    submission: str                 # worker's text description of completed work
     state: str                      # created -> claimed -> submitted -> resolved
     verdict: str                    # consensus result: "accepted" | "rejected"
     verdict_reason: str             # short consensus reasoning
@@ -32,6 +40,7 @@ class BountyEscrow(gl.contract.Contract):
     def __init__(self, task_description: str, bounty_amount: int) -> None:
         self.task = task_description
         self.poster = gl.message.sender_address
+        self.worker = Address("0x0000000000000000000000000000000000000000")
         self.bounty = bounty_amount
         self.submission = ""
         self.state = "created"
@@ -98,3 +107,17 @@ class BountyEscrow(gl.contract.Contract):
     @gl.public.view
     def get_task(self) -> str:
         return self.task
+
+    @gl.public.view
+    def get_details(self) -> dict[str, str]:
+        """Full ledger state in one read (bounty is metadata; nothing is held)."""
+        return {
+            "task": self.task,
+            "poster": self.poster.as_hex,
+            "worker": self.worker.as_hex,
+            "bounty": str(self.bounty),
+            "submission": self.submission,
+            "state": self.state,
+            "verdict": self.verdict,
+            "verdict_reason": self.verdict_reason,
+        }

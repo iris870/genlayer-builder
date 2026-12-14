@@ -1,73 +1,140 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>BountyEscrow — 共识裁决的悬赏托管</title>
+<title>BountyEscrow — consensus-judged bounty verdict ledger</title>
 <style>
   :root { --bg:#0f1117; --panel:#171a23; --border:#2a2f3d; --fg:#e6e9f0; --dim:#8b93a7;
           --accent:#4f8cff; --ok:#34d399; --bad:#f87171; --warn:#fbbf24; }
   * { box-sizing:border-box; }
   body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
          background:var(--bg); color:var(--fg); line-height:1.6; }
-  header { padding:24px 32px; border-bottom:1px solid var(--border); }
-  h1 { margin:0; font-size:22px; } h1 span { color:var(--accent); }
+  header { padding:22px 32px; border-bottom:1px solid var(--border); }
+  h1 { margin:0; font-size:20px; } h1 span { color:var(--accent); }
   .sub { color:var(--dim); font-size:13px; margin-top:4px; }
-  main { max-width:860px; margin:0 auto; padding:24px 32px; }
+  main { max-width:880px; margin:0 auto; padding:22px 32px 48px; }
   .panel { background:var(--panel); border:1px solid var(--border); border-radius:10px;
            padding:20px; margin-bottom:20px; }
-  .panel h2 { margin:0 0 12px; font-size:15px; color:var(--dim); text-transform:uppercase; letter-spacing:.5px; }
-  .kv { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--border); font-size:14px; }
+  .panel h2 { margin:0 0 12px; font-size:13px; color:var(--dim); text-transform:uppercase; letter-spacing:.5px; }
+  .kv { display:flex; justify-content:space-between; gap:14px; padding:7px 0; border-bottom:1px solid var(--border); font-size:13px; }
   .kv:last-child { border-bottom:none; }
-  .kv b { font-weight:600; text-align:right; }
+  .kv b, .kv .v { font-weight:600; text-align:right; word-break:break-all; }
   .badge { display:inline-block; padding:2px 10px; border-radius:99px; font-size:12px; font-weight:600; }
-  .badge.created  { background:rgba(79,140,255,.15); color:var(--accent); }
-  .badge.claimed  { background:rgba(251,191,36,.15); color:var(--warn); }
-  .badge.submitted{ background:rgba(251,191,36,.15); color:var(--warn); }
+  .badge.created,.badge.claimed,.badge.submitted { background:rgba(79,140,255,.15); color:var(--accent); }
   .badge.resolved { background:rgba(52,211,153,.15); color:var(--ok); }
   .badge.accepted { background:rgba(52,211,153,.15); color:var(--ok); }
   .badge.rejected { background:rgba(248,113,113,.15); color:var(--bad); }
-  .addr { font-family:ui-monospace,monospace; font-size:12px; color:var(--accent); word-break:break-all; }
-  .stateflow { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dim); margin:8px 0 16px; flex-wrap:wrap; }
-  .stateflow .step { padding:4px 10px; border-radius:6px; border:1px solid var(--border); }
+  .addr { font-family:ui-monospace,monospace; font-size:11.5px; color:var(--accent); word-break:break-all; }
+  .stateflow { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dim); margin:6px 0 14px; flex-wrap:wrap; }
+  .stateflow .step { padding:3px 10px; border-radius:6px; border:1px solid var(--border); }
   .stateflow .step.on { border-color:var(--accent); color:var(--accent); font-weight:600; }
   .arrow { color:var(--dim); }
   a { color:var(--accent); }
   .note { font-size:12px; color:var(--dim); margin-top:10px; }
-  .explain { font-size:14px; color:var(--dim); }
+  .meta { font-size:12px; color:var(--warn); background:rgba(251,191,36,.08); border:1px solid rgba(251,191,36,.25);
+          border-radius:8px; padding:10px 12px; margin-top:12px; }
+  .explain { font-size:13.5px; color:var(--dim); }
   .explain code { color:var(--fg); background:#0d0f14; padding:1px 5px; border-radius:4px; }
+  .explain li { margin:6px 0; }
+  form { display:flex; flex-direction:column; gap:8px; margin-top:4px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  input[type=text], input[type=number], textarea {
+    background:#0d0f14; color:var(--fg); border:1px solid var(--border); border-radius:7px;
+    padding:9px 11px; font-size:13px; font-family:inherit; width:100%; }
+  textarea { min-height:64px; resize:vertical; }
+  button { background:var(--accent); color:#08101f; border:none; border-radius:7px; padding:9px 16px;
+           font-size:13px; font-weight:600; cursor:pointer; }
+  button:disabled { background:#2a2f3d; color:var(--dim); cursor:not-allowed; }
+  button.secondary { background:#232837; color:var(--fg); }
+  .action { border-top:1px solid var(--border); padding-top:14px; margin-top:14px; }
+  .action h3 { font-size:13px; margin:0 0 8px; color:var(--fg); }
+  .action .hint { font-size:11.5px; color:var(--dim); margin-bottom:6px; }
+  .status { font-size:12px; color:var(--ok); margin-top:6px; min-height:16px; }
+  .status.err { color:var(--bad); }
+  #backendState { font-size:12px; color:var(--dim); }
 </style>
 </head>
 <body>
 <header>
-  <h1>BountyEscrow <span>· 共识裁决的悬赏托管</span></h1>
+  <h1>BountyEscrow <span>· consensus-judged bounty verdict ledger</span></h1>
   <div class="sub">A GenLayer dApp — bounty acceptance decided by validator consensus, not an if/else.</div>
 </header>
 <main>
   <div class="panel">
-    <h2>Live contract state</h2>
+    <h2>Live contract state <span id="backendState"></span></h2>
     <div class="stateflow" id="flow">
       <span class="step" id="s-created">created</span><span class="arrow">→</span>
       <span class="step" id="s-claimed">claimed</span><span class="arrow">→</span>
       <span class="step" id="s-submitted">submitted</span><span class="arrow">→</span>
       <span class="step" id="s-resolved">resolved</span>
     </div>
-    <div class="kv"><span>合约地址</span><span class="addr" id="address">—</span></div>
-    <div class="kv"><span>当前状态</span><b id="state">—</b></div>
-    <div class="kv"><span>任务描述</span><b id="task">—</b></div>
-    <div class="kv"><span>共识裁决</span><span id="verdict">—</span></div>
-    <div class="note">实时读取自 Studio Next（链 61997），<a id="explorer" href="#" target="_blank">在区块浏览器查看</a>。</div>
+    <div class="kv"><span>Contract</span><span class="addr" id="address">—</span></div>
+    <div class="kv"><span>State</span><b id="state">—</b></div>
+    <div class="kv"><span>Task (deliverable)</span><b id="task">—</b></div>
+    <div class="kv"><span>Bounty (metadata only)</span><b id="bounty">—</b></div>
+    <div class="kv"><span>Poster</span><span class="addr" id="poster">—</span></div>
+    <div class="kv"><span>Worker</span><span class="addr" id="worker">—</span></div>
+    <div class="kv"><span>Submission (text)</span><b id="submission">—</b></div>
+    <div class="kv"><span>Consensus verdict</span><span id="verdict">—</span></div>
+    <div class="kv"><span>Verdict reason</span><b id="reason">—</b></div>
+    <div class="note">Read live from Studio Next (chain 61997) · <a id="explorer" href="#" target="_blank">view on block explorer</a>.</div>
+    <div class="meta"><b>This is a text-verdict ledger, not a fund-holding escrow.</b> The bounty
+      amount is metadata only — the contract never holds, transfers, or pays funds, and the
+      worker's external work itself is not verified (only the text description is judged).</div>
+  </div>
+
+  <div class="panel">
+    <h2>Actions</h2>
+    <div class="explain" style="margin-bottom:6px">All reads and writes target the <b>same active contract</b> shown above. Writes go through the local backend (FastAPI + genlayer-py).</div>
+
+    <div class="action">
+      <h3>1 · Deploy a new bounty</h3>
+      <div class="hint">Runs as the <b>poster</b> account; sets the active contract to the new instance.</div>
+      <form id="f-deploy">
+        <textarea id="i-task" placeholder="Deliverable description (natural language), e.g. Summarize what a bounty is in one sentence."></textarea>
+        <div class="row">
+          <input type="number" id="i-bounty" value="1000000" style="flex:1" title="Metadata only — not held or paid">
+          <button type="submit">Deploy</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="action">
+      <h3>2 · Claim</h3>
+      <div class="hint">Runs as the <b>worker</b> account (poster cannot claim its own bounty).</div>
+      <button id="b-claim" class="secondary">Claim bounty</button>
+    </div>
+
+    <div class="action">
+      <h3>3 · Submit work</h3>
+      <div class="hint">Runs as the <b>worker</b> account; records a text description of the completed work.</div>
+      <form id="f-submit">
+        <textarea id="i-work" placeholder="Description of the completed work."></textarea>
+        <button type="submit">Submit work</button>
+      </form>
+    </div>
+
+    <div class="action">
+      <h3>4 · Settle (resolve via consensus)</h3>
+      <div class="hint">A validator panel (<code>gl.eq_principle.strict_eq</code>) judges the submission and records the verdict.</div>
+      <button id="b-resolve">Resolve via consensus</button>
+    </div>
+
+    <div class="status" id="status"></div>
   </div>
 
   <div class="panel">
     <h2>How it works</h2>
     <div class="explain">
-      <p>A poster funds a bounty and describes the deliverable in <b>natural language</b>.
-      A worker claims it and submits a description of their work. A panel of validators
-      (<code>gl.eq_principle.strict_eq</code>) independently judges whether the submission
-      satisfies the requirement — and only their <b>agreed verdict</b> settles the bounty.</p>
-      <p>Roles are enforced on-chain: only the claimant may submit work, and the poster
-      cannot claim their own bounty.</p>
+      <ul>
+        <li>A poster records a bounty and describes the deliverable in <b>natural language</b>.</li>
+        <li>A worker claims it and submits a <b>text description</b> of their work.</li>
+        <li>A validator panel (<code>gl.eq_principle.strict_eq</code>) independently judges whether the
+            submission satisfies the requirement — only the <b>agreed verdict</b> is recorded.</li>
+        <li>Roles are enforced on-chain: only the claimant may submit, and the poster cannot claim its own bounty.</li>
+        <li><b>The bounty amount is metadata</b> — no funds are held or paid; the external work is not verified.</li>
+      </ul>
       <p>Source: <a href="https://github.com/iris870/genlayer-builder" target="_blank">github.com/iris870/genlayer-builder</a></p>
     </div>
   </div>
@@ -77,34 +144,98 @@
 import { createClient } from "https://esm.sh/genlayer-js@2.2.0";
 import { studioDevnet } from "https://esm.sh/genlayer-js@2.2.0/chains";
 
-const CONTRACT = "0x27f752ecc4a952004b87Dc6aFBb1306605c11Cf1";
-const client = createClient({ chain: studioDevnet });
+const CONTRACT = "0xC7b33B5A41Bf6a3AB90bB00c4D7A8914324b14b0";
+const params = new URLSearchParams(location.search);
+const API = (params.get("api") || "http://127.0.0.1:8000").replace(/\/$/, "");
+const jsc = createClient({ chain: studioDevnet });
+let backendOK = false;
 
-function badge(state) {
-  return '<span class="badge '+state+'">'+state+'</span>';
+const $ = id => document.getElementById(id);
+function badge(s) { return '<span class="badge '+s+'">'+s+'</span>'; }
+function setStatus(msg, err) { const el = $("status"); el.textContent = msg; el.className = "status" + (err ? " err" : ""); }
+
+function render(d) {
+  $("address").textContent = d.address || CONTRACT;
+  $("state").innerHTML = badge(d.state || "");
+  $("task").textContent = d.task || "—";
+  $("bounty").textContent = d.bounty != null ? (d.bounty + "  (metadata, not held)") : "—";
+  $("poster").textContent = d.poster || "—";
+  $("worker").textContent = (d.worker && d.worker !== "0x0000000000000000000000000000000000000000") ? d.worker : "—";
+  $("submission").textContent = d.submission || "—";
+  $("verdict").innerHTML = d.verdict ? badge(d.verdict) : "—";
+  $("reason").textContent = d.verdict_reason || "—";
+  ["created","claimed","submitted","resolved"].forEach(s => $("s-"+s).classList.toggle("on", d.state === s));
+  $("explorer").href = "https://explorer-studio-dev.genlayer.com/address/" + (d.address || CONTRACT);
+  return d;
 }
 
 async function refresh() {
   try {
-    const [state, verdict, task] = await Promise.all([
-      client.readContract({ address: CONTRACT, functionName: "get_state", args: [] }),
-      client.readContract({ address: CONTRACT, functionName: "get_verdict", args: [] }),
-      client.readContract({ address: CONTRACT, functionName: "get_task", args: [] }),
-    ]);
-    document.getElementById("address").textContent = CONTRACT;
-    document.getElementById("state").innerHTML = badge(state);
-    document.getElementById("task").textContent = task;
-    const v = verdict && verdict.verdict ? badge(verdict.verdict) : "—";
-    document.getElementById("verdict").innerHTML = v;
-    ["created","claimed","submitted","resolved"].forEach(s => {
-      document.getElementById("s-"+s).classList.toggle("on", state === s);
-    });
-    document.getElementById("explorer").href =
-      "https://explorer-studio-dev.genlayer.com/address/" + CONTRACT;
+    const r = await fetch(API + "/api/state");
+    if (!r.ok) throw new Error("http " + r.status);
+    const d = await r.json();
+    backendOK = true;
+    $("backendState").textContent = "· backend: " + API;
+    render(d);
+    enableWrites(true);
   } catch (e) {
-    document.getElementById("state").textContent = "读取失败: " + e.message;
+    backendOK = false;
+    $("backendState").textContent = "· backend not running (read-only demo)";
+    enableWrites(false);
+    // read-only fallback: read the reference contract directly via genlayer-js
+    try {
+      const d = await jsc.readContract({ address: CONTRACT, functionName: "get_details", args: [] });
+      render(Object.assign({ address: CONTRACT }, d));
+    } catch (e2) {
+      $("state").textContent = "read failed: " + (e2.message || e2);
+    }
   }
 }
+
+function enableWrites(on) {
+  ["b-claim","b-resolve"].forEach(id => $(id).disabled = !on);
+  // forms stay enabled so users can type; submit handlers gate on backendOK
+}
+
+async function post(path, body) {
+  if (!backendOK) { setStatus("Backend not running — start it with: python3 backend/app.py", true); return null; }
+  setStatus("submitting …");
+  try {
+    const r = await fetch(API + path, {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (!r.ok) { const t = await r.text(); throw new Error(t.slice(0, 300)); }
+    return await r.json();
+  } catch (e) { setStatus("error: " + e.message, true); return null; }
+}
+
+$("f-deploy").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const task = $("i-task").value.trim();
+  const bounty = parseInt($("i-bounty").value, 10);
+  if (!task) { setStatus("enter a task description", true); return; }
+  const res = await post("/api/deploy", { task, bounty: isNaN(bounty) ? 100 : bounty });
+  if (res) { setStatus("deployed at " + res.address); await refresh(); }
+});
+
+$("f-submit").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const work = $("i-work").value.trim();
+  if (!work) { setStatus("enter a work description", true); return; }
+  const res = await post("/api/submit", { work });
+  if (res) { setStatus("work submitted"); await refresh(); }
+});
+
+$("b-claim").addEventListener("click", async () => {
+  const res = await post("/api/claim");
+  if (res) { setStatus("claimed by worker"); await refresh(); }
+});
+
+$("b-resolve").addEventListener("click", async () => {
+  const res = await post("/api/resolve");
+  if (res) { setStatus("verdict: " + JSON.stringify(res.verdict)); await refresh(); }
+});
 
 refresh();
 </script>
